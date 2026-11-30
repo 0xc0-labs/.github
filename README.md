@@ -1124,7 +1124,7 @@ private one, and `--metrics=off` keeps telemetry off.
   findings were waived, not fixed.
   - **In**: `typescript` and `javascript` (TypeScript and JavaScript),
     `terraform` (HCL), `yaml/kubernetes` and `yaml/github-actions`
-    (manifests and workflows), `dockerfile`, `bash` and `python`.
+    (manifests and workflows), `dockerfile`, `bash`, `python` and `rust`.
   - **Out, by category**: `best-practice`, `correctness`, `portability`,
     `compatibility`, `maintainability`, `performance`, `caching` and `audit`,
     wherever they sit: `react` and `lang` in `typescript` and `javascript`,
@@ -1154,7 +1154,7 @@ private one, and `--metrics=off` keeps telemetry off.
   `.tfvars`; `yaml/kubernetes`, `yaml/github-actions` and `dockerfile` for
   any YAML (the last holds a rule for compose files; `dockerfile` also for
   `Dockerfile*` and `Containerfile*`); `bash` for `.sh`, `.bash`, `.zsh` and
-  `.ksh`; `python` for `.py` and `.pyi`. The generic rules of `javascript`
+  `.ksh`; `python` for `.py` and `.pyi`; `rust` for `.rs`. The generic rules of `javascript`
   (`.pug`, `.ejs`, `.hbs`, `.mustache`, `.twig`, `.vue`) and of `python`
   read templates, so `.html` loads both and the others load `javascript`.
   A file with none of these and a `#!` first line loads what its interpreter
