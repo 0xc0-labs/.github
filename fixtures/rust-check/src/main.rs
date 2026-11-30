@@ -18,6 +18,6 @@ async fn main() {
 mod tests {
     #[test]
     fn adds() {
-        assert_eq!(2 + 3, 6);
+        assert_eq!(2 + 3, 5);
     }
 }
