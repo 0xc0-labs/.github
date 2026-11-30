@@ -23,7 +23,7 @@ on:
           Directories of semgrep-rules to take the security rules from,
           space-separated: what the org writes (README, Semgrep).
         type: string
-        default: typescript javascript terraform yaml/kubernetes yaml/github-actions dockerfile bash python
+        default: typescript javascript terraform yaml/kubernetes yaml/github-actions dockerfile bash python rust
       tools:
         description: mise tools to install, pinned in the caller's mise.toml.
         type: string
@@ -144,6 +144,7 @@ jobs:
               "dockerfile": YAML | {"dockerfile", "containerfile"},
               "bash": {"sh", "bash", "zsh", "ksh"},
               "python": {"py", "pyi", "pyw", "html"},
+              "rust": {"rs"},
           }
           # What a file with a shebang and no known extension is read as.
           INTERPRETERS = [
