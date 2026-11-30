@@ -28,6 +28,7 @@ mise.toml                  pinned tool versions
   pin-check.yml            reusable: each environment's APP_VERSION is its image's newTag
   node-check.yml           reusable: lint, type-check, build and, when asked, test a Node app, with its mise.toml's node and pnpm
   python-check.yml         reusable: lint, type-check and, when asked, test a Python app with uv, through its mise tasks, with its mise.toml's python and uv
+  rust-check.yml           reusable: lint and, when asked, test a Rust app built with Cargo, through its mise tasks, with its mise.toml's rust; caches the compiled dependencies
   factory-verify.yml       reusable: the CI of a repo Matchmark's factory works in; runs the commands of its .factory/repo.yaml in the image it declares, on GitHub's runners
   coverage-comment.yml     reusable: one PR comment with the coverage report node-check uploaded
   container-image.yml      reusable: build an app's image; on main, push it to GHCR as sha-<7> and main
@@ -268,8 +269,79 @@ jobs:
       tools: conda:postgresql
 ```
 
-`CHECK_BASE` is in the environment of every step of `node-check`'s and
-`python-check`'s `check` job: the commit the change starts from, the one
+A Rust app built with Cargo checks its code with `rust-check`, with the same
+`working-directory`, `runs-on`, `tools`, `test`, `skip-paths` and `work-paths`
+inputs and the same `run` output. It installs only `rust` from the repo's
+`mise.toml`, at the version there and with the components the repo declares for
+it (`rust = { version = "<x.y.z>", components = "clippy,rustfmt" }`), plus what
+`tools` names; mise is told not to install anything else. Then:
+
+1. `cargo fetch --locked` in `working-directory`: a `Cargo.lock` that is missing,
+   or that does not match the `Cargo.toml` files, fails the job here, before
+   anything compiles.
+2. `mise run lint`, then, with `test: true`, `mise run test`: the repo's own
+   tasks (`cargo fmt --check` and `cargo clippy` with warnings denied under
+   `lint`, its tests under `test`), so the workflow names no formatter, linter
+   or test runner. A task the repo does not define fails the job with mise's own
+   error. There is no `typecheck`: the compiler is the type checker, and both
+   tasks compile. The tests bring up what they need themselves, as
+   `python-check`'s do: `tools: conda:postgresql`.
+
+Its job asks for `contents: read` and nothing else: there is no private Cargo
+registry. It keeps `python-check`'s concurrency key, its pass cache on
+`ready_for_review` (Concurrency), under `rust-check-passed-…`, and `CHECK_BASE`
+is in the environment of every step (below). Coverage is not part of it yet.
+
+```yaml
+jobs:
+  check:
+    permissions:
+      contents: read
+    uses: 0xc0-labs/.github/.github/workflows/rust-check.yml@main
+    with:
+      working-directory: api
+      test: true
+      tools: conda:postgresql
+```
+
+- **The cache** holds Cargo's registry (`registry/index`, `registry/cache`,
+  `git/db` under `CARGO_HOME`) and Cargo's target directory with the compiled
+  dependencies; the repo's own crates compile on every run (each workspace
+  member is cleaned from `target/` before the save). The key is
+  `rust-deps-<OS>-<arch>-<toolchain version>-<hash of Cargo.lock>-<working-directory>`:
+  a run whose `Cargo.lock`, toolchain and `working-directory` match an earlier
+  run's it may read does not compile the dependencies again. GitHub lets a run
+  read the caches of its own branch and of the default branch, so a PR restores
+  `main`'s. It restores before `cargo fetch` and saves once per key, after
+  `lint` and `test` passed, and only when the restore was not an exact hit: a
+  failed run saves nothing, and an immutable key never holds a half-built
+  target. It is `actions/cache` itself, pinned by commit as every action here,
+  and not a third-party cache action: the key above is the whole policy, and
+  no other action sees the build.
+- **How big**: one cache is a few hundred MB compressed: 231 MB for a fixture
+  of 162 packages (Axum, Tokio and SQLx), debug profile only. GitHub keeps 10 GB
+  per repo and evicts the oldest, so a repo with a large lock, or one that
+  changes `Cargo.lock` often, keeps fewer of them; each new `Cargo.lock` is one
+  more cache.
+- **Cold and warm**: on that fixture, on GitHub's runners, the `check` job took
+  65 s with no cache and 25 s restoring it, the fixture's own crate being the
+  only one compiled.
+- **The build is bounded** on the org's runners: `CARGO_BUILD_JOBS` is 4, the
+  cores one build has there (two builds run on each 8 vCPU VM, Cargo would start
+  one job per logical CPU). It is set when the runner is self-hosted; on GitHub's
+  runners Cargo's default stands. `CARGO_INCREMENTAL` is 0: nothing reuses
+  incremental state between runs, and it would only make the cache bigger.
+- **What `mise.lock` covers for `rust`**: its version, backend (`core:rust`)
+  and options (the components), and nothing else. `rust` is installed by
+  rustup, so mise records no URL and no checksum for it, as it does for a
+  tool it downloads itself, and the toolchain's integrity is rustup's. With
+  `locked = true`, a `rust` that `mise.lock` does not list fails to install;
+  `mise lock` adds it. Which Cargo dependencies are used is `Cargo.lock`'s
+  job, and `cargo fetch --locked` enforces it, and checks each crate against
+  the checksum recorded there.
+
+`CHECK_BASE` is in the environment of every step of `node-check`'s,
+`python-check`'s and `rust-check`'s `check` job: the commit the change starts from, the one
 `changes` compares against, so a monorepo's scripts can check only what the
 change affects (`git diff --name-only "$CHECK_BASE"`). The checkout stays
 shallow: the `base` step fetches that one commit. A repo whose scripts ignore
@@ -992,6 +1064,7 @@ workflow ships it (a package's README is in the package):
 | `semgrep`, `ansible`, `packer`, `tofu-apply`, `package-release`, `release-candidate`, `release` | whatever the central list does not ignore. `ansible` and `packer` then pick the playbooks and templates the change affects. `package-release` also runs on a push to another package, which finds a release left undone, and counts its package's markdown. `release` run by hand always runs |
 | `node-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` and `.npmrc`; with `.`, the whole repo |
 | `python-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `pyproject.toml` and `uv.lock`; with `.`, the whole repo |
+| `rust-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`; with `.`, the whole repo |
 | `container-image` | under `context`, and the `file`; with `.`, the whole repo |
 | `tofu-plan` | what `paths` matches, a regex: `^(environments/\|modules/\|mise\.toml$)` by default. A module's `README.md` counts too, the central list notwithstanding: the plan checks it is regenerated |
 | `kustomize-validate` | under each glob of `components`, under `manifests`, and under the other children of each glob's parent: for `platform/* apps/*/prod apps/*/staging`, `apps/<app>/base` counts with the environments that include it. Derived by `.github/actions/component-paths`, so a caller sets nothing |
