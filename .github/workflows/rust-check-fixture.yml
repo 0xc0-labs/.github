@@ -1,0 +1,19 @@
+# Throwaway caller of rust-check on a fixture crate, removed before the PR is ready (.github#224).
+name: rust-check-fixture
+
+on:
+  push:
+    branches: [feat/rust-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rust-check.yml
+    with:
+      working-directory: fixtures/rust-check
+      test: true
