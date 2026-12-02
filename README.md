@@ -166,6 +166,12 @@ only from `main`. Trunk-based, so every commit there is a deployable image,
 tagged `sha-<7>` and `main`, never `latest`. The image carries its commit:
 the build passes `APP_COMMIT`, which the Dockerfile turns into an `ENV`.
 
+A caller may add `workflow_dispatch` to its triggers. A run by hand on the
+default branch then behaves as a push there: the checks run over everything
+(there is no push to compare against), the image is pushed with the same
+tags, SBOM and provenance, and the release is cut. On any other branch it
+pushes nothing.
+
 `node-check` installs only `node` and `pnpm` from the repo's `mise.toml`,
 at the versions there, checked against its `mise.lock`. A tool the repo
 declares for people (a language server, Claude Code's plugins, a local object
