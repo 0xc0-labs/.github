@@ -314,8 +314,9 @@ jobs:
   `git/db` under `CARGO_HOME`) and Cargo's target directory with the compiled
   dependencies; the repo's own crates compile on every run (each workspace
   member is cleaned from `target/` before the save). The key is
-  `rust-deps-<OS>-<arch>-<toolchain version>-<hash of Cargo.lock>-<working-directory>`:
-  a run whose `Cargo.lock`, toolchain and `working-directory` match an earlier
+  `rust-deps-<OS>-<arch>-<toolchain version>-<hash of Cargo.lock>-<working-directory>-<lines|full>`
+  (`lines` on a self-hosted runner, whose debug information is reduced, below):
+  a run whose `Cargo.lock`, toolchain, `working-directory` and debug setting match an earlier
   run's it may read does not compile the dependencies again. GitHub lets a run
   read the caches of its own branch and of the default branch, so a PR restores
   `main`'s. It restores before `cargo fetch` and saves once per key, after
@@ -337,6 +338,16 @@ jobs:
   one job per logical CPU). It is set when the runner is self-hosted; on GitHub's
   runners Cargo's default stands. `CARGO_INCREMENTAL` is 0: nothing reuses
   incremental state between runs, and it would only make the cache bigger.
+- **Less debug information** on the org's runners: `CARGO_PROFILE_DEV_DEBUG` and
+  `CARGO_PROFILE_TEST_DEBUG` are `line-tables-only`, so a panic's backtrace
+  keeps its files and lines. Each file under `tests/` links its own binary, and
+  with full debug information they filled the 32 GB disk of a CI VM when two
+  builds coincided (infrastructure#356 sizes that disk). The cache key carries
+  the setting, so a build never restores dependencies compiled with the other.
+  GitHub's runners keep Cargo's default.
+- **What it used**: the last step, `disk used`, runs whether the check passed or
+  failed and prints the runner's free disk space (`df -h`) and the size of the
+  target directory (`du -sh`).
 - **What `mise.lock` covers for `rust`**: its version, backend (`core:rust`)
   and options (the components), and nothing else. `rust` is installed by
   rustup, so mise records no URL and no checksum for it, as it does for a
