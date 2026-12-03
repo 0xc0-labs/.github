@@ -127,11 +127,17 @@ jobs:
           install_args: rust${{ inputs.tools != '' && format(' {0}', inputs.tools) || '' }}
 
       # A build has about four cores on the org's runners: two run on each
-      # 8 vCPU VM, and Cargo would start one job per logical CPU (README,
-      # rust-check). GitHub's runners keep Cargo's default.
+      # 8 vCPU VM, and Cargo would start one job per logical CPU. The debug
+      # information of every test binary is what fills a CI VM's 32 GB disk
+      # (README, rust-check). GitHub's runners keep Cargo's defaults.
       - name: bound the build
         if: steps.passed.outputs.cache-hit != 'true' && runner.environment == 'self-hosted'
-        run: echo "CARGO_BUILD_JOBS=4" >> "$GITHUB_ENV"
+        run: |
+          {
+            echo "CARGO_BUILD_JOBS=4"
+            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+            echo "CARGO_PROFILE_TEST_DEBUG=line-tables-only"
+          } >> "$GITHUB_ENV"
 
       - name: cache paths
         id: paths
@@ -154,7 +160,7 @@ jobs:
             ${{ steps.paths.outputs.cargo-home }}/registry/cache
             ${{ steps.paths.outputs.cargo-home }}/git/db
             ${{ steps.paths.outputs.target }}
-          key: rust-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}-${{ inputs.working-directory }}
+          key: rust-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}-${{ inputs.working-directory }}-${{ runner.environment == 'self-hosted' && 'lines' || 'full' }}
 
       - name: fetch
         if: steps.passed.outputs.cache-hit != 'true'
@@ -197,3 +203,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/rust-check-passed
           key: rust-check-passed-${{ github.sha }}-${{ inputs.working-directory }}
+
+      - name: disk used
+        if: always() && steps.passed.outputs.cache-hit != 'true'
+        env:
+          target: ${{ steps.paths.outputs.target }}
+        run: |
+          df -h "$RUNNER_TEMP"
+          if [ -n "$target" ] && [ -d "$target" ]; then du -sh "$target"; fi
