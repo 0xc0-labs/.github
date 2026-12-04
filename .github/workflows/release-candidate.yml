@@ -68,8 +68,10 @@ jobs:
       contents: write # the rc's tag
       packages: write # the image's tag
       id-token: write # the Vault login
-    # One rc at a time per repo, in order. A newer push replaces one still
-    # waiting: its own rc includes that commit.
+    # One rc at a time per repo. Their order is the order the jobs get here,
+    # not the commits': the `newer` step stops one that comes after a later
+    # commit's. A newer push replaces one still waiting: its own rc includes
+    # that commit.
     concurrency:
       group: release-candidate-${{ github.repository }}
       cancel-in-progress: false
@@ -83,9 +85,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Jobs run one at a time, so the tags are read as the last one left
+      # them. A version cut for a commit that a later one's version already
+      # contains is an older commit under a higher number, and staging would
+      # go back to it (README, Application repos).
+      - name: newer
+        id: newer
+        uses: 0xc0-labs/.github/.github/actions/newer-version@main # nosemgrep: third-party-action-not-pinned-to-commit-sha, github-actions-mutable-action-tag - this org's own action, read from main like its reusable workflows
+
       # IMAGES: the repo's own image first, then its second images; with
       # own-image false, the second images alone.
       - name: images
+        if: steps.newer.outputs.newer != 'true'
         run: |
           images=$IMAGE
           [ "$OWN_IMAGE" = true ] || images=""
@@ -104,11 +115,13 @@ jobs:
           echo "IMAGES=$images" >> "$GITHUB_ENV"
 
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        if: steps.newer.outputs.newer != 'true'
         with:
           install_args: git-cliff crane
 
       - name: version
         id: version
+        if: steps.newer.outputs.newer != 'true'
         run: |
           tag=$(git tag --points-at HEAD --list 'v*-rc.*' --sort=-v:refname | head -n1)
           if [ -n "$tag" ]; then
@@ -126,6 +139,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: GHCR credentials, for this job alone
+        if: steps.newer.outputs.newer != 'true'
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -136,6 +150,7 @@ jobs:
 
       - name: vault
         id: vault
+        if: steps.newer.outputs.newer != 'true'
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
           url: ${{ env.VAULT_ADDR }}
@@ -153,6 +168,7 @@ jobs:
       # github-runner-jit; README, Application repos).
       - name: promoter token
         id: promoter
+        if: steps.newer.outputs.newer != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           VAULT_TOKEN: ${{ steps.vault.outputs.vault_token }}
@@ -193,6 +209,7 @@ jobs:
             core.setOutput('token', token);
 
       - name: gitops
+        if: steps.newer.outputs.newer != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/gitops
@@ -200,63 +217,25 @@ jobs:
           token: ${{ steps.promoter.outputs.token }}
           persist-credentials: false
 
-      # Where the next promotion starts: the promotion still open, which the
-      # merge queue has not merged yet, else main. An image the push did not
-      # build is pinned as it is there, not as main's older pin.
-      - name: staging pin
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ steps.promoter.outputs.token }}
-          script: |
-            const fs = require('fs');
-            const owner = context.repo.owner;
-            const repo = 'gitops';
-            const path = `apps/${process.env.APP}/staging/kustomization.yaml`;
-            const prefix = `chore/promote-${process.env.APP}-staging-`;
-            const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', base: 'main' });
-            const pr = open
-              .filter((p) => p.head.ref.startsWith(prefix) && p.user.login === '0xc0-labs-promoter[bot]')
-              .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-            const ref = pr ? pr.head.sha : 'main';
-            core.info(`Staging's pin, as of ${pr ? `#${pr.number}` : 'main'}.`);
-            const { data } = await github.rest.repos.getContent({ owner, repo, path, ref });
-            fs.writeFileSync(`${process.env.RUNNER_TEMP}/staging-pin.yaml`, Buffer.from(data.content, 'base64'));
-
       # One line an image, `<image> <digest>`: the image built for this
-      # commit or, for any image the push did not build (its gate skipped it),
-      # the digest staging pins. At least one is built: an rc follows a push
-      # that built something.
+      # commit, whatever it changed, since the image job builds every image on
+      # every push (README, Application repos).
       - name: digests
-        working-directory: _gitops
+        if: steps.newer.outputs.newer != 'true'
         run: |
-          mise trust --quiet
-          mise install yq
           : > "$RUNNER_TEMP/digests"
-          built=0
           for image in $IMAGES; do
-            if digest=$(crane digest "$image:sha-${GITHUB_SHA::7}" 2> "$RUNNER_TEMP/crane.err"); then
-              echo "$image: built for this commit."
-              built=$(( built + 1 ))
-            elif grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN' "$RUNNER_TEMP/crane.err"; then
-              digest=$(IMAGE=$image mise exec yq -- yq '.images[] | select(.name == strenv(IMAGE)) | .digest // ""' "$RUNNER_TEMP/staging-pin.yaml")
-              if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                echo "::error::$image is not built for this commit, and staging pins no digest of it."
-                exit 1
-              fi
-              echo "$image: not built for this commit, so staging's $digest."
-            else
+            if ! digest=$(crane digest "$image:sha-${GITHUB_SHA::7}" 2> "$RUNNER_TEMP/crane.err"); then
               cat "$RUNNER_TEMP/crane.err"
-              echo "::error::Cannot read $image:sha-${GITHUB_SHA::7}."
+              echo "::error::$image has no image built for commit ${GITHUB_SHA::7}: the rc's caller must need every image job, and each builds on every push."
               exit 1
             fi
+            echo "$image: built for this commit."
             echo "$image $digest" >> "$RUNNER_TEMP/digests"
           done
-          if [ "$built" -eq 0 ]; then
-            echo "::error::No image of this repo was built for ${GITHUB_SHA::7}: the image job runs first, and an rc follows a push that built one."
-            exit 1
-          fi
 
       - name: tag
+        if: steps.newer.outputs.newer != 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -296,6 +275,7 @@ jobs:
       # conflicts with it.
       - name: pin
         id: pin
+        if: steps.newer.outputs.newer != 'true'
         working-directory: _gitops
         env:
           VERSION: ${{ steps.version.outputs.tag }}

@@ -79,8 +79,13 @@ jobs:
   image:
     needs: changes
     # A draft is never merged: its image waits for ready_for_review (README,
-    # Application repos).
-    if: needs.changes.outputs.run == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.draft)
+    # Application repos). The path gate decides for pull requests alone: a
+    # push to the default branch builds whatever it changed, so that every
+    # commit has its own image, which an rc or a release pins (README, Path
+    # gates). An image whose context did not change costs its layers' restore.
+    if: >-
+      (needs.changes.outputs.run == 'true' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch))
+      && !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     # Fork PRs run on GitHub's runners, never in the network.
     runs-on: >-
       ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest'
