@@ -1,0 +1,53 @@
+name: newer-version
+description: >-
+  Whether a version (an rc or a release) already sits on a later commit of the
+  default branch, as it is now, so a run for this commit cuts none behind it
+  (README, Application repos). Run it in the repo's checkout, which must hold
+  the whole history.
+
+inputs:
+  commit:
+    description: The commit the run is for.
+    default: ${{ github.sha }}
+  branch:
+    description: The default branch.
+    default: ${{ github.event.repository.default_branch }}
+
+outputs:
+  newer:
+    description: "'true' when a later commit carries a version, and this one carries none of its own."
+    value: ${{ steps.decide.outputs.newer }}
+  tag:
+    description: The newest version tag on a later commit, empty when `newer` is 'false'.
+    value: ${{ steps.decide.outputs.tag }}
+
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        BRANCH: ${{ inputs.branch }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        . "$ACTION_PATH/newer-version.sh"
+        # The run may have waited in a queue: the branch and its tags as they are now.
+        [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow
+        git fetch --quiet --force --tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+        status=0
+        tag=$(newer_version "$COMMIT" "refs/remotes/origin/$BRANCH") || status=$?
+        case $status in
+          0)
+            echo "::notice::$tag is on a later commit of $BRANCH than ${COMMIT::7}: no version is cut for it."
+            echo "newer=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            ;;
+          1)
+            echo "No later version on $BRANCH, or ${COMMIT::7} carries its own."
+            echo "newer=false" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            ;;
+          *) exit "$status" ;;
+        esac

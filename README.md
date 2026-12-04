@@ -15,6 +15,7 @@ environments/prod/         root: calls the modules
 scripts/tofu               runs tofu on an environment, secrets read from Vault into env
 mise.toml                  pinned tool versions
 .github/actions/changes/   composite action: did the push, PR or merge group change anything a workflow cares about
+.github/actions/newer-version/  composite action: does a later commit of the default branch carry a version already
 .github/workflows/
   tofu-plan.yml            reusable: fmt, module READMEs in sync, validate, plan, comment on the PR
   tofu-apply.yml           reusable: apply inside an approval-gated environment
@@ -437,7 +438,8 @@ and `apps/<app>/prod/`, each with its pin):
    Commits since the last release (`feat` a minor, `fix` a patch, `!` a
    major, a minor while in 0.x; the first is 0.1.0), N one past the last rc of
    that version. It tags the commit and the image's digest with it, never
-   rebuilding the image. Then it opens a PR in `gitops`
+   rebuilding the image: the digest is that of `sha-<7>`, the image built for
+   this very commit. Then it opens a PR in `gitops`
    that changes only staging's pin, closes the older staging PRs still open,
    and sets it to merge itself once its checks pass. A failed run can be
    rerun: on the same commit it reuses its rc, skips what it finds published
@@ -447,6 +449,17 @@ and `apps/<app>/prod/`, each with its pin):
    rebuilds an open PR that `main` left in conflict: the queue merges the
    previous promotion after its run ends, so one run can open its PR on a
    `main` that just moved.
+
+   **A version is never cut behind a newer one.** The runs of two pushes
+   finish in whatever order their checks take, so the rc of the older commit
+   can reach the job after the newer commit's. Before it tags anything, the
+   job reads the default branch as it is now (its `newer` step, the
+   `newer-version` action): when a commit after this one carries an rc or a
+   release, it cuts nothing, tags nothing, opens no PR, says so in a notice
+   that names that tag, and ends green. The newer commit's version contains
+   this one. A commit that carries a version of its own, a rerun, is
+   not stopped: it finishes what it began. The pin step's own guard, which
+   refuses to roll staging back to a lower version, stays behind it.
 2. **A release** is `release`, run by hand (`workflow_dispatch`). It reads
    staging's pin on `gitops`' `main`, checks that the rc's tag names the
    pinned digest, and makes `vX.Y.Z` of it: a tag on the same commit, a
@@ -463,17 +476,18 @@ The delivery, for an application with no staging (`apps/<app>/prod/`
 alone): **every push to `main`** is a release, and merging prod's PR is the
 approval (operator decision, 2026-10-12). After the image, `release`, with
 `staging: false`, releases the commit pushed: the version `git-cliff`
-computes, as for an rc, but with no rc; the image's `sha-<7>` digest tagged
-with it (an image of the repo's that the commit did not build takes its
-newest build on `main`, not prod's pin: Application repos, `extra-images`);
-then the tag, the Release and prod's PR as in 2,
-closing the older prod PRs still open. Nothing of staging is read or
+computes, as for an rc, but with no rc; the digest of each image's `sha-<7>`,
+the one built for this commit, tagged with it; then the tag, the Release and
+prod's PR as in 2, closing the older prod PRs still open. As for an rc, a push
+is stopped before it cuts anything when a later commit of `main` carries a
+version already (`newer-version`, above). Nothing of staging is read or
 written. A push releases nothing, and says so in a notice, when a later
 release contains its commit (a rerun, after a newer push released), or when
 `git-cliff` counts none of its commits since the last release (all skipped
 by the `cliff.toml`): they go out with the next release. One release runs at
 a time per repo, and a newer push replaces a run still waiting, whose commit
-the newer release includes. A failed run can be rerun, as in 2.
+the newer release includes. A run by hand, or one that names an rc, releases
+what it is told and is not stopped. A failed run can be rerun, as in 2.
 
 Either way, prod's PR is the newest release's alone: a run that finishes an
 older release once a newer one exists opens none, and never closes the newer
@@ -511,34 +525,33 @@ application: one version, one rc and one promotion PR cover both.
 
 - **Build**: a second `container-image` job, with `image-suffix: cms`,
   `context: cms` and `file: cms/Dockerfile`, pushes `ghcr.io/<repo>-cms`,
-  tagged `sha-<7>` and `main`. Its path gate watches that context and
-  Dockerfile alone, so a commit that touches only the front builds no second
-  image. Not the reverse: the repo's own image has the root as its context,
-  so a change under `cms/` builds it too. That must stay: the `rc` job shares
-  the repo's image's path gate, and its own image must be built for every
-  commit an rc runs on, so a caller never puts the second image's context in
-  that image's `skip-paths`, or a change there alone gets no rc. The repo's
-  `.dockerignore` lists the second image's context, so the main image carries
-  none of it. The suffix is lowercase words joined by `-`; the two jobs run
+  tagged `sha-<7>` and `main`. On a pull request its path gate watches that
+  context and Dockerfile alone, so a PR that touches only the front builds no
+  second image; on a push to `main` it builds whatever the push touched (Path
+  gates). The repo's own image has the root as its context, so on a PR a
+  change under `cms/` builds it too, unless the caller skips that path. The
+  repo's `.dockerignore` lists the second image's context, so the main image
+  carries none of it. The suffix is lowercase words joined by `-`; the two jobs run
   apart, and each caches in its own image's `buildcache` tag.
 - **rc and release**: `extra-images: cms` in the caller's `release-candidate`
   and `release` (space separated for several). Each image is tagged with
   the version and pinned in the same PR: `newTag` and `digest` of every
-  image, and `APP_VERSION`. At least one image must have been built for the
-  commit. Any image that was not (its paths did not change, so its gate
-  skipped it, the repo's own included) keeps its digest: the rc takes the one
-  staging pins, as of the promotion still open if there is one, else of
-  `main`, since the queue merges the previous promotion after its run ended;
-  the release takes the rc's, and with no staging, that image's newest build
-  on `main`: the `sha-<7>` tag of the nearest commit before the released one
-  that built it, and only when none exists, prod's pin. Prod's pin is not the
-  newest build where promotions are superseded: commit A builds X and releases
-  v1, whose PR is closed unmerged; commit B builds Y alone and releases v2,
-  which would take prod's older X; it takes A's. The run says which digest it
-  took and from which commit. It is tagged with the new version all the same.
-  The rc fails when staging pins none: the first rc of an image needs it
-  built for that commit. A release reads every image's pin in staging, which must
-  all be at the same rc, and checks each rc tag against its digest.
+  image, and `APP_VERSION`. **Every image of a version is built from that
+  version's commit**: the pin takes, for each, the digest of `<image>:sha-<7>`
+  of the commit, and the run fails, naming the image and the commit, when one
+  is missing. No image keeps the digest staging or prod pins, nor an older
+  build's: a push builds every image whatever it changed, so the one for the
+  commit exists, and an image whose context did not change costs its layers'
+  restore. (An image that kept an older digest would ship a commit B without
+  the change a commit A, before it, made to that image, whenever B's rc ran
+  before A's image was built.) A release by hand reads every image's pin in
+  staging, which must all be at the same rc, and checks each rc tag against its
+  digest.
+- **The caller's `rc` and `release` need every image job**, as in the
+  examples here (`needs: [image, image-cms]`): they pin the images the jobs
+  of that run built, and run only once every one has pushed its `sha-<7>`. An
+  image job left out of `needs` is an image that may not exist yet when the
+  digest is read.
 - **In `gitops`**: an `images:` entry for each, `ghcr.io/0xc0-labs/<repo>` and
   `ghcr.io/0xc0-labs/<repo>-cms`, both with `newTag` equal to `APP_VERSION`,
   and no blank line between the entries (yq drops those lines when it
@@ -1082,7 +1095,7 @@ workflow ships it (a package's README is in the package):
 | `node-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` and `.npmrc`; with `.`, the whole repo |
 | `python-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `pyproject.toml` and `uv.lock`; with `.`, the whole repo |
 | `rust-check` | under `working-directory`, plus the root's `mise.toml`, `mise.lock`, `.mise/`, `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`; with `.`, the whole repo |
-| `container-image` | under `context`, and the `file`; with `.`, the whole repo |
+| `container-image` | under `context`, and the `file`; with `.`, the whole repo. For pull requests alone: a push to the default branch always builds |
 | `tofu-plan` | what `paths` matches, a regex: `^(environments/\|modules/\|mise\.toml$)` by default. A module's `README.md` counts too, the central list notwithstanding: the plan checks it is regenerated |
 | `kustomize-validate` | under each glob of `components`, under `manifests`, and under the other children of each glob's parent: for `platform/* apps/*/prod apps/*/staging`, `apps/<app>/base` counts with the environments that include it. Derived by `.github/actions/component-paths`, so a caller sets nothing |
 | `pin-check` | the `pins`. A PR of one of the org's bots is always checked: what a bot may change is what its checks guard |
@@ -1105,16 +1118,20 @@ No caller needs either today. `container-image` reads its `context`, but
 `release-candidate` and `release` do not: an app whose image holds a
 subdirectory passes them the other paths in `skip-paths`.
 
-A path gate on an image build leaves a release with an image its commit did
-not build. With no staging, `release` takes that image's newest build on
-`main`, not prod's pin, which lags where earlier promotions were closed
-unmerged (Application repos, `extra-images`).
+**A push to the default branch builds every image**, whatever it touched: the
+gate decides for pull requests alone, and `skip-paths`, `work-paths` and
+`context` narrow nothing there. Every commit on `main` then has its own
+`sha-<7>` image, which is what its rc or its release pins (Application repos).
+An image whose context did not change costs its layers' restore from the
+build cache. The gate stays on the rc and the release: a push that changes
+nothing but markdown still cuts no version.
 
 `.github/actions/changes/test.sh` holds the decision's cases: run it with
 `bash` after a change to the central list or to the action.
 `.github/actions/component-paths/test.sh` holds `kustomize-validate`'s, and
 `.github/actions/pin-check/test.sh` the cases of which images `pin-check`
-takes as one application's.
+takes as one application's, and `.github/actions/newer-version/test.sh` those
+of when a later commit already carries a version.
 
 ## Semgrep
 

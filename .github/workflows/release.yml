@@ -87,8 +87,10 @@ jobs:
       contents: write # the release's tag and the GitHub Release
       packages: write # the image's tag
       id-token: write # the Vault login
-    # One release at a time per repo, in order. With no staging, a newer push
-    # replaces one still waiting: its release includes that commit.
+    # One release at a time per repo. Their order is the order the jobs get
+    # here, not the commits': with no staging, the `newer` step stops one that
+    # comes after a later commit's. A newer push replaces one still waiting:
+    # its release includes that commit.
     concurrency:
       group: release-${{ github.repository }}
       cancel-in-progress: false
@@ -102,9 +104,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      # As in release-candidate.yml: with no staging, a push is a release, and
+      # one that comes after a later commit's would pin prod to the older
+      # commit under a lower version's PR. A run by hand, or one that names an
+      # rc, releases what it is told.
+      - name: newer
+        id: newer
+        if: ${{ !inputs.staging && inputs.rc == '' }}
+        uses: 0xc0-labs/.github/.github/actions/newer-version@main # nosemgrep: third-party-action-not-pinned-to-commit-sha, github-actions-mutable-action-tag - this org's own action, read from main like its reusable workflows
+
       # As in release-candidate.yml. With own-image false no image is $IMAGE,
       # so the `image` step below treats every one as a second image.
       - name: images
+        if: steps.newer.outputs.newer != 'true'
         run: |
           images=$IMAGE
           [ "$OWN_IMAGE" = true ] || images=""
@@ -123,10 +135,12 @@ jobs:
           echo "IMAGES=$images" >> "$GITHUB_ENV"
 
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        if: steps.newer.outputs.newer != 'true'
         with:
           install_args: git-cliff crane
 
       - name: gitops
+        if: steps.newer.outputs.newer != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/gitops
@@ -134,6 +148,7 @@ jobs:
           persist-credentials: false
 
       - name: GHCR credentials, for this job alone
+        if: steps.newer.outputs.newer != 'true'
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -142,14 +157,13 @@ jobs:
           auth=$(printf '%s:%s' "$GITHUB_ACTOR" "$GHCR_TOKEN" | base64 -w0)
           printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$auth" > "$RUNNER_TEMP/docker/config.json"
 
-      # One line a image in $RUNNER_TEMP/digests, `<image> <digest>`. A second
-      # image whose paths did not change was not built: with no staging it
-      # takes the digest of its newest build on the default branch, found by
-      # walking back from the released commit, and only with none the digest
-      # prod pins. Prod's pin is not the newest build where promotions are
-      # superseded: an earlier release's PR may have been closed unmerged.
+      # One line an image in $RUNNER_TEMP/digests, `<image> <digest>`. With no
+      # staging, each is the image built for the commit pushed, whatever the
+      # push changed: the image job builds every image on every push (README,
+      # Application repos).
       - name: image
         id: image
+        if: steps.newer.outputs.newer != 'true'
         working-directory: _gitops
         env:
           STAGING: ${{ inputs.staging }}
@@ -165,36 +179,12 @@ jobs:
               exit 1
             fi
             for image in $IMAGES; do
-              if digest=$(crane digest "$image:sha-${GITHUB_SHA::7}" 2> "$RUNNER_TEMP/crane.err"); then
-                echo "$image: built for this commit."
-              elif [ "$image" != "$IMAGE" ] && grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN' "$RUNNER_TEMP/crane.err"; then
-                built=""
-                if crane ls "$image" 2> /dev/null | grep -E '^sha-[0-9a-f]{7}$' > "$RUNNER_TEMP/built-tags"; then
-                  while read -r sha; do
-                    if grep -qx "sha-${sha::7}" "$RUNNER_TEMP/built-tags"; then
-                      built=$sha
-                      break
-                    fi
-                  done < <(git -C "$GITHUB_WORKSPACE" rev-list "$GITHUB_SHA")
-                fi
-                if [ -n "$built" ]; then
-                  digest=$(crane digest "$image:sha-${built::7}")
-                  echo "$image: not built for this commit, so its newest build, $digest, of ${built::7}."
-                else
-                  pin="apps/$APP/prod/kustomization.yaml"
-                  [ -f "$pin" ] || { echo "::error::gitops has no $pin."; exit 1; }
-                  digest=$(IMAGE=$image yq '.images[] | select(.name == strenv(IMAGE)) | .digest // ""' "$pin")
-                  if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                    echo "::error file=$pin::$image was never built from this history, and prod pins no digest of it."
-                    exit 1
-                  fi
-                  echo "::notice::$image was never built from this history, so prod's $digest."
-                fi
-              else
+              if ! digest=$(crane digest "$image:sha-${GITHUB_SHA::7}" 2> "$RUNNER_TEMP/crane.err"); then
                 cat "$RUNNER_TEMP/crane.err"
-                echo "::error::No image $image:sha-${GITHUB_SHA::7}: the image job runs first."
+                echo "::error::$image has no image built for commit ${GITHUB_SHA::7}: the release's caller must need every image job, and each builds on every push."
                 exit 1
               fi
+              echo "$image: built for this commit."
               echo "$image $digest" >> "$RUNNER_TEMP/digests"
             done
             rc=""
@@ -244,6 +234,7 @@ jobs:
       # contains, or whose commits git-cliff does not count, releases nothing.
       - name: version
         id: version
+        if: steps.newer.outputs.newer != 'true'
         env:
           RC: ${{ steps.image.outputs.rc }}
         run: |
