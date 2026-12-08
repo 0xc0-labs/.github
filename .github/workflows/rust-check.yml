@@ -166,7 +166,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # The registry and the compiled dependencies, keyed by what decides
-      # them (README, rust-check). Saved once per key, from a run that passed.
+      # them: the lock, the manifests (their build profiles) and Cargo's
+      # config, never the target directory (README, rust-check). Saved once per key, from a run that passed.
       - id: deps
         if: steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -176,7 +177,7 @@ jobs:
             ${{ steps.paths.outputs.cargo-home }}/registry/cache
             ${{ steps.paths.outputs.cargo-home }}/git/db
             ${{ steps.paths.outputs.target }}
-          key: rust-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}-${{ inputs.working-directory }}-${{ runner.environment == 'self-hosted' && 'lines' || 'full' }}
+          key: rust-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory), format('{0}/**/Cargo.toml', inputs.working-directory), format('{0}/.cargo/config.toml', inputs.working-directory), format('!{0}/**', steps.paths.outputs.target)) }}-${{ inputs.working-directory }}-${{ runner.environment == 'self-hosted' && 'lines' || 'full' }}
 
       - name: fetch
         if: steps.passed.outputs.cache-hit != 'true'

@@ -315,9 +315,11 @@ jobs:
   `git/db` under `CARGO_HOME`) and Cargo's target directory with the compiled
   dependencies; the repo's own crates compile on every run (each workspace
   member is cleaned from `target/` before the save). The key is
-  `rust-deps-<OS>-<arch>-<toolchain version>-<hash of Cargo.lock>-<working-directory>-<lines|full>`
-  (`lines` on a self-hosted runner, whose debug information is reduced, below):
-  a run whose `Cargo.lock`, toolchain, `working-directory` and debug setting match an earlier
+  `rust-deps-<OS>-<arch>-<toolchain version>-<hash>-<working-directory>-<lines|full>`
+  (`lines` on a self-hosted runner, whose debug information is reduced, below),
+  where the hash covers `Cargo.lock`, every `Cargo.toml` under `working-directory`
+  (a build profile in one rebuilds dependencies) and its `.cargo/config.toml`, never
+  `target/`: a run whose hash, toolchain, `working-directory` and debug setting match an earlier
   run's it may read does not compile the dependencies again. GitHub lets a run
   read the caches of its own branch and of the default branch, so a PR restores
   `main`'s. It restores before `cargo fetch` and saves once per key, after
