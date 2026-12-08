@@ -1383,7 +1383,8 @@ and every push to a PR runs its checks again.
   disk, and removed when the unit stops after its job. Not `/tmp`, which
   Debian 13 keeps in memory, where a Rust `target` of about 2 GB does not
   belong. GitHub's runners, all alike, keep Cargo's and rustup's homes
-  where they are.
+  where they are. `mise-action`'s own cache, mise's data folder in the
+  home, still names the instance (#237).
 - **Timeouts**: each of those jobs stops well above its usual time, under 5
   minutes, so a hung one frees its runner long before GitHub's default 6
   hours. The image's is the longer: a cold build cache rebuilds every layer.
