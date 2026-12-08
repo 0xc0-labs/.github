@@ -90,11 +90,12 @@ jobs:
       UV_PYTHON_DOWNLOADS: never
     steps:
       # A pass of this same commit stands in for the checks on ready_for_review (README, Concurrency, Drafts).
+      # Its path is relative to the workspace, so it reads the same on every runner instance.
       - id: passed
         if: github.event_name == 'pull_request' && github.event.action == 'ready_for_review'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/python-check-passed
+          path: python-check-passed
           key: python-check-passed-${{ github.sha }}-${{ inputs.working-directory }}
           lookup-only: true
 
@@ -143,10 +144,10 @@ jobs:
 
       - name: record the pass
         if: steps.passed.outputs.cache-hit != 'true'
-        run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/python-check-passed"
+        run: echo "$GITHUB_SHA" > "$GITHUB_WORKSPACE/python-check-passed"
 
       - if: steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/python-check-passed
+          path: python-check-passed
           key: python-check-passed-${{ github.sha }}-${{ inputs.working-directory }}

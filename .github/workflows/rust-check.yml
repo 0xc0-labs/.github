@@ -91,11 +91,12 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       # A pass of this same commit stands in for the checks on ready_for_review (README, Concurrency, Drafts).
+      # Its path is relative to the workspace, so it reads the same on every runner instance.
       - id: passed
         if: github.event_name == 'pull_request' && github.event.action == 'ready_for_review'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-check-passed
+          path: rust-check-passed
           key: rust-check-passed-${{ github.sha }}-${{ inputs.working-directory }}
           lookup-only: true
 
@@ -120,6 +121,17 @@ jobs:
           echo "CHECK_SCOPE_FILE=$RUNNER_TEMP/check-scope.txt" >> "$GITHUB_ENV"
           echo "CHECK_BASE=${base:-(empty: check everything)}"
 
+      # Cargo's and rustup's homes read the same on every runner instance, or
+      # a cache one saved is a miss on the next and Cargo rebuilds every
+      # dependency (README, rust-check). Before mise, which installs rust there.
+      - name: homes
+        if: steps.passed.outputs.cache-hit != 'true' && runner.environment == 'self-hosted'
+        run: |
+          {
+            echo "CARGO_HOME=/var/tmp/cargo"
+            echo "RUSTUP_HOME=/var/tmp/rustup"
+          } >> "$GITHUB_ENV"
+
       - if: steps.passed.outputs.cache-hit != 'true'
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
@@ -139,6 +151,9 @@ jobs:
             echo "CARGO_PROFILE_TEST_DEBUG=line-tables-only"
           } >> "$GITHUB_ENV"
 
+      # The target directory relative to the workspace, whose absolute path
+      # names the runner instance: actions/cache tells entries apart by the
+      # paths as given (README, rust-check).
       - name: cache paths
         id: paths
         if: steps.passed.outputs.cache-hit != 'true'
@@ -146,7 +161,8 @@ jobs:
           {
             echo "toolchain=$(rustc --version | cut -d' ' -f2)"
             echo "cargo-home=${CARGO_HOME:-$HOME/.cargo}"
-            echo "target=$(cargo metadata --no-deps --format-version 1 --locked | jq -r .target_directory)"
+            target=$(cargo metadata --no-deps --format-version 1 --locked | jq -r .target_directory)
+            echo "target=$(realpath -m --relative-to="$GITHUB_WORKSPACE" "$target")"
           } >> "$GITHUB_OUTPUT"
 
       # The registry and the compiled dependencies, keyed by what decides
@@ -196,12 +212,12 @@ jobs:
 
       - name: record the pass
         if: steps.passed.outputs.cache-hit != 'true'
-        run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/rust-check-passed"
+        run: echo "$GITHUB_SHA" > "$GITHUB_WORKSPACE/rust-check-passed"
 
       - if: steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-check-passed
+          path: rust-check-passed
           key: rust-check-passed-${{ github.sha }}-${{ inputs.working-directory }}
 
       - name: disk used
@@ -210,4 +226,4 @@ jobs:
           target: ${{ steps.paths.outputs.target }}
         run: |
           df -h "$RUNNER_TEMP"
-          if [ -n "$target" ] && [ -d "$target" ]; then du -sh "$target"; fi
+          if [ -n "$target" ] && [ -d "$GITHUB_WORKSPACE/$target" ]; then du -sh "$GITHUB_WORKSPACE/$target"; fi
