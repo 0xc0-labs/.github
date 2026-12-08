@@ -326,6 +326,18 @@ jobs:
   target. It is `actions/cache` itself, pinned by commit as every action here,
   and not a third-party cache action: the key above is the whole policy, and
   no other action sees the build.
+- **Where it lives**: on a self-hosted runner, `CARGO_HOME` is `/var/tmp/cargo`
+  and `RUSTUP_HOME` `/var/tmp/rustup`, exported before mise installs rust
+  there; the target directory stays in the workspace, and the cache names it
+  relative to it (`api/target`). All of them read the same on every runner
+  instance (Concurrency, A cache's path). Cargo's home has a second reason:
+  Cargo rebuilds a dependency whose source path changed, and that path is
+  under `CARGO_HOME`, while the workspace's and the target directory's own
+  absolute paths do not count. Tried with Cargo 1.100.0 on `ring`, `serde`
+  and `libc`, restored under another workspace path and another `$HOME`:
+  the app's own crate compiled alone; with Cargo's home moved as well, all
+  20 crates did. GitHub's runners keep `$HOME/.cargo`, the same on all of
+  them.
 - **How big**: one cache is a few hundred MB compressed: 231 MB for a fixture
   of 162 packages (Axum, Tokio and SQLx), debug profile only. GitHub keeps 10 GB
   per repo and evicts the oldest, so a repo with a large lock, or one that
@@ -1342,7 +1354,8 @@ and every push to a PR runs its checks again.
   Marking it ready reruns the caller's workflow, and `node-check` does not
   test the commit again when its draft run already did (workspace#180):
   a run that passes writes a cache entry keyed by the commit under test
-  (the PR's merge commit) and the working directory, and on
+  (the PR's merge commit) and the working directory, under a path relative
+  to the workspace (A cache's path, below), and on
   `ready_for_review` the `check` job looks it up and, on a hit, ends in
   about a minute with every step but the lookup skipped. The job still
   succeeds, never `skipped`: a required check counts `skipped` as passing,
@@ -1351,6 +1364,26 @@ and every push to a PR runs its checks again.
   or `main` moved and the merge commit is a new one. A push is a new commit
   too. The caller's `coverage` job finds no report artifact in that run and
   posts nothing, so the comment stays the draft's.
+- **A cache's path reads the same on every runner instance.**
+  `actions/cache` tells two entries of one key apart by a version it hashes
+  from its `path` input as written, so a job finds an entry only when it
+  names the same paths. Each of the org's runner instances `<n>` has its own
+  work folder, `/var/lib/github-runner/<n>/_work`, which `${{ runner.temp }}`
+  and the workspace's absolute path name, and its own home,
+  `/home/runner-<n>` (`infrastructure`,
+  `ansible/roles/github_runner/README.md`). A path under either finds only
+  what the same instance number saved, on either VM: until #236, a
+  `ready_for_review` run that landed on another instance ran its checks
+  again in full, and a new `Cargo.lock` rebuilt every dependency on each
+  instance in turn. So a reusable workflow gives `actions/cache` a path
+  relative to the workspace (the pass records, `<workflow>-check-passed`;
+  `packer`'s `.packer-plugins`; `rust-check`'s target directory), or one
+  under `/var/tmp` (`rust-check`'s Cargo and rustup homes): each instance's
+  own, its unit's `PrivateTmp`, under one name on all of them, on the VM's
+  disk, and removed when the unit stops after its job. Not `/tmp`, which
+  Debian 13 keeps in memory, where a Rust `target` of about 2 GB does not
+  belong. GitHub's runners, all alike, keep Cargo's and rustup's homes
+  where they are.
 - **Timeouts**: each of those jobs stops well above its usual time, under 5
   minutes, so a hung one frees its runner long before GitHub's default 6
   hours. The image's is the longer: a cold build cache rebuilds every layer.

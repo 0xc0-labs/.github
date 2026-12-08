@@ -204,13 +204,15 @@ jobs:
       # home is emptied around every job, and without it each build would
       # download them again from GitHub's releases. The key is the templates'
       # required_plugins blocks alone, braces counted, so a bump changes it
-      # by itself and any other edit keeps it.
+      # by itself and any other edit keeps it. The path is relative to the
+      # workspace, so it reads the same on every runner instance (README,
+      # Concurrency).
       - name: plugins key
         id: plugins-key
         env:
           TEMPLATES_DIR: ${{ inputs.templates-dir }}
         run: |
-          echo "PACKER_PLUGIN_PATH=$RUNNER_TEMP/packer-plugins" >> "$GITHUB_ENV"
+          echo "PACKER_PLUGIN_PATH=$GITHUB_WORKSPACE/.packer-plugins" >> "$GITHUB_ENV"
           hash=$(awk '/required_plugins[[:space:]]*\{/ { on = 1; depth = 0 }
                       on { print; depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth == 0) on = 0 }' \
                    "$TEMPLATES_DIR"/*/*.pkr.hcl | sha256sum | cut -d' ' -f1)
@@ -220,7 +222,7 @@ jobs:
         id: plugins
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/packer-plugins
+          path: .packer-plugins
           key: ${{ steps.plugins-key.outputs.key }}
 
       - name: vault
@@ -263,7 +265,7 @@ jobs:
         if: steps.plugins.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/packer-plugins
+          path: .packer-plugins
           key: ${{ steps.plugins-key.outputs.key }}
 
       - name: build
