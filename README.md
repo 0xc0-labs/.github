@@ -315,7 +315,7 @@ jobs:
   `git/db` under `CARGO_HOME`) and Cargo's target directory with the compiled
   dependencies; the repo's own crates compile on every run (each workspace
   member is cleaned from `target/` before the save). The key is
-  `rust-deps-<OS>-<arch>-<toolchain version>-<hash>-<working-directory>-<lines|full>`
+  `rust-deps-<OS>-<arch>-<toolchain version>-<working-directory>-<lines|full>-<hash>`
   (`lines` on a self-hosted runner, whose debug information is reduced, below),
   where the hash covers `Cargo.lock`, every `Cargo.toml` under `working-directory`
   (a build profile in one rebuilds dependencies) and its `.cargo/config.toml`, never
@@ -328,6 +328,41 @@ jobs:
   target. It is `actions/cache` itself, pinned by commit as every action here,
   and not a third-party cache action: the key above is the whole policy, and
   no other action sees the build.
+- **The fallback**: a run whose hash is new restores the most recent cache it
+  may read whose key starts with everything before the hash,
+  `rust-deps-<OS>-<arch>-<toolchain version>-<working-directory>-<lines|full>-`
+  (`Cache restored from key:` names it), and builds only what changed: without
+  it, every change to `Cargo.lock`, a manifest or a profile built every
+  dependency from nothing, once on `main` and once more on each open PR. It
+  cannot make a build wrong: the toolchain and the debug setting are in the
+  prefix, so a restored unit was compiled by the same compiler with the same
+  setting, and Cargo's fingerprints decide the rest, as on a developer's
+  machine after `git pull`: a unit whose sources, features, flags or
+  dependencies changed is rebuilt. It saves under its own exact key, as a run
+  that restored nothing does. On a fixture of 210 packages (Axum, Tokio,
+  SQLx), Cargo 1.100.0, eight jobs on one machine, a `serde` bump compiled 55
+  units of 279, and its `lint` and test build took 22 s and 21 s, against 40 s
+  and 31 s from nothing.
+- **What a fallback prunes**: a restored cache holds units this build does not
+  use, the old `serde`'s and those of everything built on it, and saving them
+  would make each cache larger than the last. Right after the restore, every
+  file of the target directory gets an access time of 0; Cargo reads the
+  fingerprint of every unit of its build, fresh or not, and with `relatime`,
+  Linux's default, a read updates an access time older than the file's
+  modification time. After `lint` and `test`, a unit none of whose
+  fingerprint files was read is deleted: a unit is `build/<package>/<hash>/`
+  in Cargo 1.100's build directory. A filesystem mounted `noatime` records no
+  read: a probe file tells, and the cache is then saved unpruned, with a
+  warning. An older Cargo's layout (`.fingerprint/`, `deps/`)
+  matches nothing and is saved whole. The registry is not pruned: it keeps the
+  earlier lock's archives of crates no longer used, a few hundred KB. Measured
+  on the same fixture, the workflow's steps run on one machine: from nothing,
+  135,313,410 bytes compressed with `serde` 1.0.230; after a fallback from the
+  cache of 1.0.228, 135,253,963 (−0.04 %), with the same 440 units, and a run
+  on it compiled only the fixture's crate; after `[profile.dev.build-override]
+  opt-level = 1`, 140,099,406 from nothing and 140,342,418 after a fallback
+  (+0.17 %, the registry's old archives; the target directories alike to the
+  byte).
 - **Where it lives**: on a self-hosted runner, `CARGO_HOME` is `/var/tmp/cargo`
   and `RUSTUP_HOME` `/var/tmp/rustup`, exported before mise installs rust
   there; the target directory stays in the workspace, and the cache names it

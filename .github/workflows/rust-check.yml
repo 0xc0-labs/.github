@@ -157,9 +157,12 @@ jobs:
       - name: cache paths
         id: paths
         if: steps.passed.outputs.cache-hit != 'true'
+        env:
+          working_directory: ${{ inputs.working-directory }}
+          debug: ${{ runner.environment == 'self-hosted' && 'lines' || 'full' }}
         run: |
           {
-            echo "toolchain=$(rustc --version | cut -d' ' -f2)"
+            echo "deps-prefix=rust-deps-$RUNNER_OS-$RUNNER_ARCH-$(rustc --version | cut -d' ' -f2)-$working_directory-$debug-"
             echo "cargo-home=${CARGO_HOME:-$HOME/.cargo}"
             target=$(cargo metadata --no-deps --format-version 1 --locked | jq -r .target_directory)
             echo "target=$(realpath -m --relative-to="$GITHUB_WORKSPACE" "$target")"
@@ -168,6 +171,8 @@ jobs:
       # The registry and the compiled dependencies, keyed by what decides
       # them: the lock, the manifests (their build profiles) and Cargo's
       # config, never the target directory (README, rust-check). Saved once per key, from a run that passed.
+      # A new hash falls back to the latest cache of the same prefix: Cargo's
+      # fingerprints rebuild what changed (README, rust-check, The fallback).
       - id: deps
         if: steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -177,7 +182,28 @@ jobs:
             ${{ steps.paths.outputs.cargo-home }}/registry/cache
             ${{ steps.paths.outputs.cargo-home }}/git/db
             ${{ steps.paths.outputs.target }}
-          key: rust-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory), format('{0}/**/Cargo.toml', inputs.working-directory), format('{0}/.cargo/config.toml', inputs.working-directory), format('!{0}/**', steps.paths.outputs.target)) }}-${{ inputs.working-directory }}-${{ runner.environment == 'self-hosted' && 'lines' || 'full' }}
+          key: ${{ steps.paths.outputs.deps-prefix }}${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory), format('{0}/**/Cargo.toml', inputs.working-directory), format('{0}/.cargo/config.toml', inputs.working-directory), format('!{0}/**', steps.paths.outputs.target)) }}
+          restore-keys: ${{ steps.paths.outputs.deps-prefix }}
+
+      # Relatime records a read only while the access time is older than the
+      # mtime: at 0, the build's reads show; noatime records none, and the
+      # probe tells (README, rust-check, What a fallback prunes).
+      - name: stamp the restored target
+        id: stamp
+        if: steps.passed.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true' && steps.deps.outputs.cache-matched-key != ''
+        env:
+          target: ${{ steps.paths.outputs.target }}
+        run: |
+          probe="$GITHUB_WORKSPACE/$target/.atime-probe"
+          echo probe > "$probe"
+          find "$GITHUB_WORKSPACE/$target" -type f -exec touch -a -d @0 {} +
+          cat "$probe" > /dev/null
+          if [ "$(stat -c %X "$probe")" != 0 ]; then
+            echo "prune=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$target records no access time: the restored units are saved whether this build used them or not"
+          fi
+          rm "$probe"
 
       - name: fetch
         if: steps.passed.outputs.cache-hit != 'true'
@@ -190,6 +216,22 @@ jobs:
       - name: test
         if: steps.passed.outputs.cache-hit != 'true' && inputs.test
         run: mise run test
+
+      # Cargo reads the fingerprint of every unit of its build, fresh or not;
+      # a unit is build/<package>/<hash>/ in Cargo 1.100's build directory
+      # (README, rust-check, What a fallback prunes).
+      - name: drop the units the build did not use
+        if: steps.passed.outputs.cache-hit != 'true' && steps.stamp.outputs.prune == 'true'
+        env:
+          target: ${{ steps.paths.outputs.target }}
+        run: |
+          unused="$RUNNER_TEMP/unused-units"
+          find "$GITHUB_WORKSPACE/$target" -type f -path '*/build/*/*/fingerprint/*' -printf '%A@ %h\n' \
+            | awk '{ unit = substr($0, index($0, " ") + 1); sub(/\/fingerprint$/, "", unit)
+                     if ($1 >= 1) used[unit] = 1; else restored[unit] = 1 }
+                   END { for (unit in restored) if (!(unit in used)) print unit }' > "$unused"
+          xargs -r -d '\n' rm -rf < "$unused"
+          echo "dropped $(wc -l < "$unused") restored units this build did not use"
 
       # The repo's own crates compile on every run: what stays in the cache
       # is the dependencies' build.
