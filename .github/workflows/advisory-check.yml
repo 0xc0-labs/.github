@@ -1,0 +1,115 @@
+# Reusable: OSV-Scanner over every lockfile the caller's checkout tracks,
+# with the scanner from the caller's mise.toml. An advisory the caller's
+# osv-scanner.toml does not accept, or accepts past its date, fails the job.
+# No login. When it runs is the caller's; it is never a required check
+# (README, Advisory check).
+#
+# .mise/ is left out: it holds the locks of the repo's own tools, which are
+# bumped with the tool.
+#
+# Not named release*: that glob is the Vault role the release jobs log in
+# with, and this one logs in nowhere. A public repo's jobs run on GitHub's
+# runners, a private one's on the org's (README, Using the reusable workflows from another repo).
+name: advisory-check
+
+on:
+  workflow_call:
+    inputs:
+      tools:
+        description: mise tools to install, pinned in the caller's mise.toml.
+        type: string
+        default: osv-scanner
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (github.event.repository.private && fromJSON('{"group":"0xc0","labels":"0xc0"}') || 'ubuntu-latest') }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Under one name on every runner instance, or its cache is a miss on the
+      # next (README, Concurrency, A cache's path).
+      - name: mise home
+        if: runner.environment == 'self-hosted'
+        run: echo "MISE_DATA_DIR=/var/tmp/mise" >> "$GITHUB_ENV"
+
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install_args: ${{ inputs.tools }}
+
+      # The scanner walks the tree itself and skips what .gitignore ignores,
+      # so every tracked lockfile is found without a list to keep. Only its
+      # lockfile extractors: the default set also reads SBOMs and vendored
+      # directories. An exact directory name does not exclude .mise/, a
+      # glob does. One osv-scanner.toml at the root covers every lockfile:
+      # without --config the scanner reads only the one beside each lockfile.
+      - name: scan
+        run: |
+          config=()
+          if [ -f osv-scanner.toml ]; then
+            config=(--config osv-scanner.toml)
+          fi
+          status=0
+          osv-scanner scan --recursive \
+            --x-no-default-plugins --x-plugins lockfile --x-exclude 'g:**/.mise/**' \
+            --allow-no-lockfiles --all-packages "${config[@]}" \
+            --format json --output-file "$RUNNER_TEMP/osv.json" . || status=$?
+          echo "OSV_STATUS=$status" >> "$GITHUB_ENV"
+
+      - name: summary
+        run: |
+          {
+            echo "## Advisory check"
+            if [ ! -s "$RUNNER_TEMP/osv.json" ]; then
+              echo "The scanner ended with status $OSV_STATUS and wrote no result: see its log."
+              exit 0
+            fi
+            if [ "$(jq '.results | length' "$RUNNER_TEMP/osv.json")" = 0 ]; then
+              echo "No lockfile outside .mise/: nothing to check."
+              exit 0
+            fi
+            echo "Lockfiles checked:"
+            jq -r --arg root "$GITHUB_WORKSPACE/" \
+              '.results[] | "- \(.source.path | ltrimstr($root)) (\(.packages | length) packages)"' \
+              "$RUNNER_TEMP/osv.json"
+            echo
+            if [ -f osv-scanner.toml ]; then
+              echo "Accepted advisories read from osv-scanner.toml."
+            else
+              echo "No osv-scanner.toml: no advisory is accepted."
+            fi
+            echo
+            count=$(jq '[.results[].packages[].groups // [] | .[]] | length' "$RUNNER_TEMP/osv.json")
+            if [ "$count" = 0 ]; then
+              echo "No advisory that is not accepted."
+            else
+              echo "Advisories not accepted: $count."
+              echo
+              echo "| Advisory | Package | Version | Lockfile | Fixed in |"
+              echo "|---|---|---|---|---|"
+              # A group is one advisory under all its ids; the fixed versions
+              # come from its ranges for this package.
+              jq -r --arg root "$GITHUB_WORKSPACE/" '
+                .results[] | (.source.path | ltrimstr($root)) as $lock
+                | .packages[] | .package as $p | (.vulnerabilities // []) as $v
+                | (.groups // [])[] | .ids as $ids
+                | [$v[] | select(.id as $id | $ids | index($id))
+                    | .affected[]? | select(.package.name == $p.name and .package.ecosystem == $p.ecosystem)
+                    | .ranges[]?.events[]? | .fixed // empty] | unique | join(", ")
+                | "| \($ids | join(", ")) | \($p.name) | \($p.version) | \($lock) | \(if . == "" then "no fix" else . end) |"
+              ' "$RUNNER_TEMP/osv.json"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: verdict
+        run: exit "${OSV_STATUS:-1}"

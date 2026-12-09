@@ -37,6 +37,7 @@ mise.toml                  pinned tool versions
   release.yml              reusable: release the rc staging runs, by hand, or with no staging each push to main; open prod's PR in gitops
   package-release.yml      reusable: on a push to main, release a package of a monorepo to GitHub Packages
   semgrep.yml              reusable: Semgrep Community Edition over a repo, pinned engine and rules, failing on findings
+  advisory-check.yml       reusable: OSV-Scanner over every lockfile a repo tracks, failing on an advisory it has not accepted
   org-plan.yml             this repo: plan environments/prod on every PR
   org-apply.yml            this repo: apply it after merge, once approved
   issue.yml                this repo: run pr-issue on every PR
@@ -113,7 +114,8 @@ the self-hosted runners** on the CI VMs, which alone reach it: those of
 there too**: every `changes` job of `node-check`, `container-image`,
 `release-candidate`, `release`, `package-release` and `semgrep`, the
 release job of `package-release` (it compiles a TypeScript package, so it
-needs no `build` runner), and the jobs of `pr-issue`, `coverage-comment` and `semgrep`'s scan. Each picks its
+needs no `build` runner), and the jobs of `pr-issue`, `coverage-comment`, `semgrep`'s scan and
+`advisory-check`. Each picks its
 runner from the caller's visibility, `github.event.repository.private`: the
 group `0xc0` for a private repo, `ubuntu-latest` for a public one, whose
 minutes are free. The runners have `curl` and `jq` but not `gh`, so the
@@ -1114,6 +1116,8 @@ is a copy of what the workflow knows. So callers trigger on every PR and every
 push to `main`, and every job of a workflow but `pr-issue`'s waits for its
 `changes` job. That job skips them when nothing counts, and a skipped job
 counts as passed under its usual check name: a required check never blocks.
+`advisory-check` is the exception: never a required check, it is gated by
+its caller's `paths` and has no `changes` job (Advisory check).
 
 `changes` is the composite action `.github/actions/changes`, which every
 workflow calls as `0xc0-labs/.github/.github/actions/changes@main`. It reads
@@ -1298,6 +1302,96 @@ uv = "0.12.17"
   waiver on each line.
 - **A real weakness is never waived.** If it cannot be fixed in that PR, its
   fix is an issue of its own that blocks the PR.
+
+## Advisory check
+
+`advisory-check` compares a repo's lockfiles with the published advisories
+(OSV-Scanner, against [osv.dev](https://osv.dev)) and fails when a locked
+dependency has one the repo has not accepted (0xc0-labs/workspace#377). It
+is for what Renovate leaves: an advisory with no fixed version, or one
+published before Renovate's pull request exists, and the informational ones,
+such as a crate declared unmaintained. Renovate stays as it is. It logs in to
+nothing, so it runs on GitHub's runners in a public repo and on the
+self-hosted ones in a private one.
+
+- **What it checks**: every lockfile the checkout tracks (`Cargo.lock`,
+  `pnpm-lock.yaml`, `uv.lock`, and the other formats the scanner reads),
+  found by the scanner walking the tree and skipping what `.gitignore`
+  ignores. The caller lists none: a new lockfile is checked the day it is
+  added.
+- **What it leaves out**: `.mise/`, the locks of the repo's own tools,
+  which are bumped with the tool; and SBOMs and vendored directories, which
+  the scanner reads by default and the org does not keep. A repo with no
+  lockfile outside `.mise/` passes, and its summary says so.
+- **The scanner** is the caller's: `osv-scanner` pinned in its `mise.toml`,
+  and `mise lock`. The `tools` input names what to install (`osv-scanner`
+  by default).
+- **The summary** lists the lockfiles checked and, for each advisory not
+  accepted, its ids, the package and version, the lockfile, and the fixed
+  versions, or `no fix`.
+
+**When it runs is the caller's**, and it is not every pull request: a
+nightly `schedule` against `main`, which catches an advisory published
+since the last run, and a `pull_request` gated by `paths` to the lockfiles,
+the manifests and the accepted list, which checks a dependency before it
+merges. This is the one caller that filters paths (Path gates): the
+workflow has no `changes` job. It is **not a required check**, so a new
+advisory fails the night's run on `main`, not an unrelated pull request.
+
+```yaml
+# .github/workflows/advisory-check.yml, of an application
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  pull_request:
+    paths:
+      - "**/Cargo.lock"
+      - "**/Cargo.toml"
+      - "**/pnpm-lock.yaml"
+      - "**/package.json"
+      - "**/uv.lock"
+      - "**/pyproject.toml"
+      - osv-scanner.toml
+      - .github/workflows/advisory-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    uses: 0xc0-labs/.github/.github/workflows/advisory-check.yml@main
+```
+
+```toml
+# mise.toml
+osv-scanner = "<version>"
+```
+
+**An advisory with no fix is accepted** in the scanner's own file,
+`osv-scanner.toml` at the root of the repo that holds the dependency, which
+covers every lockfile in it. One `[[IgnoredVulns]]` entry each, with three
+fields:
+
+```toml
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0089"
+reason = "atomic-polyfill comes in through heapless; no release of it drops the crate yet"
+effectiveUntil = 2027-06-30
+```
+
+- `id`: the advisory, by any of its ids or aliases.
+- `reason`: why it is accepted, and what would end it.
+- `effectiveUntil`: the date after which it is asked again. Past it, the
+  advisory fails the job as if it had never been accepted. Older scanners
+  call the field `ignoreUntil`, which the current ones still read with a
+  warning.
+
+**A failed scheduled run** means an advisory published since the last one
+reached a locked dependency, or an accepted one reached its date. It is
+fixed in a pull request of that repo: the bump, or the entry in
+`osv-scanner.toml`. Nobody is notified yet: the alerts' contact point is not
+chosen.
 
 ## Bootstrap
 
