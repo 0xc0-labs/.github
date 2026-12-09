@@ -1420,8 +1420,17 @@ and every push to a PR runs its checks again.
   disk, and removed when the unit stops after its job. Not `/tmp`, which
   Debian 13 keeps in memory, where a Rust `target` of about 2 GB does not
   belong. GitHub's runners, all alike, keep Cargo's and rustup's homes
-  where they are. `mise-action`'s own cache, mise's data folder in the
-  home, still names the instance (#237).
+  where they are. `mise-action`'s own cache is mise's data folder, which
+  defaults to `~/.local/share/mise` and so names the instance: on the org's
+  runners every use exports `MISE_DATA_DIR=/var/tmp/mise` before the action
+  (the action's `mise_dir` input alone moves its cache and its `PATH`, not
+  where mise installs, and mise would then find nothing in the folder the
+  cache holds). A hit shows as `mise cache restored from key: …`, and the
+  install that follows downloads nothing. Entries saved under the home path
+  are never restored into `/var/tmp/mise`, as the version differs; they age
+  out. `rust` in that folder is a link into `$CARGO_HOME/bin`: restored on an
+  instance whose `/var/tmp` is empty it dangles, mise counts the tool as not
+  installed and installs it again, toolchain included (#237).
 - **Timeouts**: each of those jobs stops well above its usual time, under 5
   minutes, so a hung one frees its runner long before GitHub's default 6
   hours. The image's is the longer: a cold build cache rebuilds every layer.
