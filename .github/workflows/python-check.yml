@@ -120,6 +120,12 @@ jobs:
           echo "CHECK_SCOPE_FILE=$RUNNER_TEMP/check-scope.txt" >> "$GITHUB_ENV"
           echo "CHECK_BASE=${base:-(empty: check everything)}"
 
+      # Under one name on every runner instance, or its cache is a miss on the
+      # next (README, Concurrency, A cache's path).
+      - name: mise home
+        if: steps.passed.outputs.cache-hit != 'true' && runner.environment == 'self-hosted'
+        run: echo "MISE_DATA_DIR=/var/tmp/mise" >> "$GITHUB_ENV"
+
       - if: steps.passed.outputs.cache-hit != 'true'
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
