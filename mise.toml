@@ -14,6 +14,9 @@ terraform-docs = "0.24.0"
 python = "3.12.14"
 uv = "0.12.17"
 "pipx:semgrep" = "1.180.0"
+# The scanner advisory-check.yml runs, to try it here: this repo locks nothing
+# outside .mise/, so it has no caller of its own.
+osv-scanner = "2.7.1"
 
 [tasks.docs]
 description = "Regenerate the inputs/outputs section of every module README"
