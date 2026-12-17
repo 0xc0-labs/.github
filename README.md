@@ -1425,8 +1425,8 @@ How its `main` gets its first commit decides the rest:
   and a JWT role in the `vault` repo.
 
 The module creates no files in the repo. Its `.claude/settings.json`, and
-installing the `0xc0` plugin on each machine, are in `claude-config`'s
-[Installing](https://github.com/0xc0-labs/claude-config#installing).
+installing the `0xc0` plugin on each machine, are in `agent-config`'s
+[Installing](https://github.com/0xc0-labs/agent-config#installing).
 
 ## The admins team
 

@@ -19,7 +19,7 @@ repositories = {
     description = "Umbrella workspace: cross-repo rules, design and bootstrap"
     topics      = ["0xc0", "claude-code", "mise"]
   }
-  "claude-config" = {
+  "agent-config" = {
     description     = "Claude Code marketplace and the 0xc0 plugin"
     topics          = ["0xc0", "claude-code"]
     required_checks = ["issue / check", "semgrep / scan"]

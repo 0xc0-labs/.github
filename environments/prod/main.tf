@@ -32,3 +32,8 @@ module "runner_group" {
   repository_ids = [for repo in var.runner_group.repositories : module.repositories[repo].repo_id]
   workflows      = var.runner_group.workflows
 }
+
+moved {
+  from = module.repositories["claude-config"]
+  to   = module.repositories["agent-config"]
+}
