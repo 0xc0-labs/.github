@@ -88,8 +88,8 @@ repositories = {
     visibility  = "private"
     auto_init   = true
   }
-  "matchmark-two" = {
-    description = "Matchmark Two: a platform for a team's AI agents"
+  "matchmark-agentic-platform" = {
+    description = "Matchmark Agentic Platform: shared AI agents for a team"
     topics      = ["0xc0", "app"]
     visibility  = "private"
     auto_init   = true
