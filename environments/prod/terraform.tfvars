@@ -105,7 +105,7 @@ repositories = {
 # to save those minutes; the Next.js builds stay on GitHub's runners for now.
 runner_group = {
   name         = "0xc0"
-  repositories = [".github", "infrastructure", "vault", "artistlabco.com", "packages", "offby1.cc", "matchmark", "matchmark-config", "matchmark-playground", "cauce"]
+  repositories = [".github", "infrastructure", "vault", "artistlabco.com", "packages", "offby1.cc", "matchmark", "matchmark-config", "matchmark-playground", "cauce", "matchmark-agentic-platform"]
   workflows = [
     "0xc0-labs/.github/.github/workflows/ansible.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/packer.yml@refs/heads/main",
@@ -114,6 +114,7 @@ runner_group = {
     "0xc0-labs/.github/.github/workflows/node-check.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/python-check.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/rust-check.yml@refs/heads/main",
+    "0xc0-labs/.github/.github/workflows/pieces-check.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/container-image.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/release-candidate.yml@refs/heads/main",
     "0xc0-labs/.github/.github/workflows/release.yml@refs/heads/main",

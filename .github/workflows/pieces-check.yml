@@ -1,0 +1,138 @@
+# Reusable: check the pieces of a repo that a change touches, each in its own
+# job, through the caller's own commands, whatever its languages (README,
+# Application repos).
+name: pieces-check
+
+on:
+  workflow_call:
+    inputs:
+      list-command:
+        description: >-
+          Command that prints the pieces to check as a JSON list, `[]` for none.
+          `$BASE` is the commit to compare HEAD with, or `--all` for every piece.
+          A repo with one piece passes a fixed list, such as `echo '["app"]'`.
+        type: string
+        default: scripts/changed-pieces "$BASE"
+
+permissions:
+  contents: read
+
+jobs:
+  pieces:
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (github.event.repository.private && fromJSON('{"group":"0xc0","labels":"0xc0"}') || 'ubuntu-latest') }}
+    timeout-minutes: 10
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A PR's merge commit and its parents: the first one is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      # Bash by name sets pipefail: a list that could not be made fails the job.
+      - id: list
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '--all' }}
+          LIST_COMMAND: ${{ inputs.list-command }}
+        run: |
+          list=$(bash -euo pipefail -c "$LIST_COMMAND" | jq -ce 'if type == "array" and all(.[]; type == "string") then . else error("not a JSON list of names") end')
+          echo "list=$list" | tee -a "$GITHUB_OUTPUT"
+
+  piece:
+    needs: pieces
+    if: needs.pieces.outputs.list != '[]'
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (github.event.repository.private && fromJSON('{"group":"0xc0","labels":["build"]}') || 'ubuntu-latest') }}
+    # A newer push to a PR cancels the piece it checks again (README, Concurrency).
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.piece }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: ${{ fromJSON(needs.pieces.outputs.list) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # What is cached lives under one name on every runner instance, or its
+      # cache is a miss on the next (README, Concurrency, A cache's path). A
+      # build has about four cores there, and less debug information keeps it
+      # from filling the VM's disk (README, rust-check).
+      - name: homes
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            {
+              echo "MISE_DATA_DIR=/var/tmp/mise"
+              echo "RUSTUP_HOME=/var/tmp/rustup"
+              echo "CARGO_HOME=/var/tmp/cargo"
+              echo "UV_CACHE_DIR=/var/tmp/uv"
+              echo "PNPM_HOME=/var/tmp/pnpm"
+              echo "CARGO_BUILD_JOBS=4"
+              echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+              echo "CARGO_PROFILE_TEST_DEBUG=line-tables-only"
+            } >> "$GITHUB_ENV"
+          else
+            {
+              echo "CARGO_HOME=$HOME/.cargo"
+              echo "UV_CACHE_DIR=$HOME/.cache/uv"
+              echo "PNPM_HOME=$HOME/.local/share/pnpm"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+
+      # One step per lock file. The key names the piece, so a piece restores
+      # only what it saved itself: one that never runs Cargo has nothing to
+      # save, and restores nothing. Another language is one more step here.
+      - if: hashFiles('**/uv.lock') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: pieces-uv-${{ runner.os }}-${{ runner.arch }}-${{ matrix.piece }}-${{ hashFiles('**/uv.lock') }}
+      - if: hashFiles('**/pnpm-lock.yaml') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_HOME }}/store
+          key: pieces-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.piece }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+      # The compiled dependencies too, so the toolchain, in mise.toml, counts.
+      - if: hashFiles('**/Cargo.lock') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
+            target
+            */target
+          key: pieces-cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.piece }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/mise.toml') }}
+
+      # Every tool of the caller's mise.toml.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+
+      - name: verify
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: mise run "verify:$PIECE"
+
+      - name: disk used
+        if: always()
+        run: df -h "$GITHUB_WORKSPACE"
+
+  # The gate, the one check to require: the others change name with the pieces.
+  verify:
+    needs: [pieces, piece]
+    if: always()
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (github.event.repository.private && fromJSON('{"group":"0xc0","labels":"0xc0"}') || 'ubuntu-latest') }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          PIECES: ${{ needs.pieces.result }}
+          PIECE: ${{ needs.piece.result }}
+          LIST: ${{ needs.pieces.outputs.list }}
+        run: |
+          echo "pieces: $PIECES $LIST, piece: $PIECE"
+          [ "$PIECES" = success ]
+          [ "$PIECE" = success ] || [ "$PIECE $LIST" = "skipped []" ]

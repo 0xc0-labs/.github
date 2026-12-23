@@ -30,6 +30,7 @@ mise.toml                  pinned tool versions
   node-check.yml           reusable: lint, type-check, build and, when asked, test a Node app, with its mise.toml's node and pnpm
   python-check.yml         reusable: lint, type-check and, when asked, test a Python app with uv, through its mise tasks, with its mise.toml's python and uv
   rust-check.yml           reusable: lint and, when asked, test a Rust app built with Cargo, through its mise tasks, with its mise.toml's rust; caches the compiled dependencies
+  pieces-check.yml         reusable: check the pieces of a repo that a change touches, a job each, in any language, through its own commands
   factory-verify.yml       reusable: the CI of a repo Matchmark's factory works in; runs the commands of its .factory/repo.yaml in the image it declares, on GitHub's runners
   coverage-comment.yml     reusable: one PR comment with the coverage report node-check uploaded
   container-image.yml      reusable: build an app's image; on main, push it to GHCR as sha-<7> and main
@@ -408,6 +409,46 @@ jobs:
   `mise lock` adds it. Which Cargo dependencies are used is `Cargo.lock`'s
   job, and `cargo fetch --locked` enforces it, and checks each crate against
   the checksum recorded there.
+
+A repo made of several pieces, in any mix of languages, checks the ones a change
+touches with `pieces-check` (#254). It knows no piece and no language: the
+contract is two commands of the caller.
+
+1. `list-command`, `scripts/changed-pieces "$BASE"` by default, prints the
+   pieces to check as a JSON list. `BASE` is `HEAD^1` on a PR, the base its
+   merge commit was made from, and `--all` on anything else. Output that is not
+   a JSON list of names fails the job. A repo with one piece passes a fixed
+   list, `echo '["app"]'`, and needs no script.
+2. `mise run verify:<piece>` checks one piece, in a job of its own, with every
+   tool of the repo's `mise.toml` installed.
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: 0xc0-labs/.github/.github/workflows/pieces-check.yml@main
+```
+
+- **The check to require is `ci / verify`**, the gate: it passes when every
+  piece passed or the list was empty. The others, `ci / piece (<piece>)`, change
+  with the pieces, and one that a change does not touch never reports.
+- **The caches follow the lock files** the repo has: `uv.lock` (uv's cache),
+  `pnpm-lock.yaml` (pnpm's store) and `Cargo.lock` (Cargo's registry and the
+  target directory, at the root or one level down). Each key names the piece, so
+  a piece restores only what it saved itself, and two pieces of one language keep
+  a cache each. There is no fallback to an older lock's cache: a new lock builds
+  cold once, and no cache grows with what an older one left. Another language is
+  one more step.
+- **What it does not do**: read private npm packages (it asks for `contents:
+  read` alone), report coverage, or skip a commit already tested on
+  `ready_for_review`. `node-check`, `python-check` and `rust-check` stay as they
+  are for the repos that call them.
 
 `CHECK_BASE` is in the environment of every step of `node-check`'s,
 `python-check`'s and `rust-check`'s `check` job: the commit the change starts from, the one
@@ -1116,8 +1157,9 @@ is a copy of what the workflow knows. So callers trigger on every PR and every
 push to `main`, and every job of a workflow but `pr-issue`'s waits for its
 `changes` job. That job skips them when nothing counts, and a skipped job
 counts as passed under its usual check name: a required check never blocks.
-`advisory-check` is the exception: never a required check, it is gated by
-its caller's `paths` and has no `changes` job (Advisory check).
+`advisory-check` is an exception: never a required check, it is gated by
+its caller's `paths` and has no `changes` job (Advisory check). `pieces-check`
+is the other: what counts for each piece is the caller's own list.
 
 `changes` is the composite action `.github/actions/changes`, which every
 workflow calls as `0xc0-labs/.github/.github/actions/changes@main`. It reads
