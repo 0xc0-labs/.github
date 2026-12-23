@@ -88,6 +88,12 @@ repositories = {
     visibility  = "private"
     auto_init   = true
   }
+  "matchmark-agentic-platform" = {
+    description = "Matchmark Agentic Platform: shared AI agents for a team"
+    topics      = ["0xc0", "app"]
+    visibility  = "private"
+    auto_init   = true
+  }
 }
 
 # The repos whose CI needs the network, and the applications' jobs that run
