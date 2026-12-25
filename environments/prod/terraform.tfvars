@@ -126,3 +126,11 @@ runner_group = {
     "0xc0-labs/.github/.github/workflows/advisory-check.yml@refs/heads/main",
   ]
 }
+
+# The runner of vm-ci-02 that has rootless Podman (infrastructure#377). One repo
+# alone: the images a job leaves there are what the next one runs.
+podman_runner_group = {
+  name         = "0xc0-podman"
+  repositories = ["matchmark-agentic-platform"]
+  workflows    = ["0xc0-labs/.github/.github/workflows/podman-check.yml@refs/heads/main"]
+}

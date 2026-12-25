@@ -76,3 +76,17 @@ variable "runner_group" {
     error_message = "The runner group lists a repository that is not managed here."
   }
 }
+
+variable "podman_runner_group" {
+  description = "The runner group of the runner that has rootless Podman, and the managed repository that may use it."
+  type = object({
+    name         = string
+    repositories = list(string)
+    workflows    = list(string)
+  })
+
+  validation {
+    condition     = alltrue([for repo in var.podman_runner_group.repositories : contains(keys(var.repositories), repo)])
+    error_message = "The Podman runner group lists a repository that is not managed here."
+  }
+}

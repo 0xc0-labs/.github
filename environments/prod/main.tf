@@ -33,6 +33,14 @@ module "runner_group" {
   workflows      = var.runner_group.workflows
 }
 
+module "podman_runner_group" {
+  source = "../../modules/runner-group"
+
+  name           = var.podman_runner_group.name
+  repository_ids = [for repo in var.podman_runner_group.repositories : module.repositories[repo].repo_id]
+  workflows      = var.podman_runner_group.workflows
+}
+
 moved {
   from = module.repositories["claude-config"]
   to   = module.repositories["agent-config"]
