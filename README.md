@@ -9,7 +9,7 @@ which GitHub shows on the organization page.
 ```
 profile/README.md          the org page: what the project is
 modules/repository/        every repo is created through this module
-modules/runner-group/      the runner groups for the self-hosted runners on the CI VMs
+modules/runner-group/      the runner group for the self-hosted runners on the CI VMs
 modules/team/              a GitHub team and its membership
 environments/prod/         root: calls the modules
 scripts/tofu               runs tofu on an environment, secrets read from Vault into env
@@ -31,7 +31,7 @@ mise.toml                  pinned tool versions
   python-check.yml         reusable: lint, type-check and, when asked, test a Python app with uv, through its mise tasks, with its mise.toml's python and uv
   rust-check.yml           reusable: lint and, when asked, test a Rust app built with Cargo, through its mise tasks, with its mise.toml's rust; caches the compiled dependencies
   pieces-check.yml         reusable: check the pieces of a repo that a change touches, a job each, in any language, through its own commands
-  podman-check.yml         reusable: run one command of the caller where rootless Podman is, on the runner of vm-ci-02 that has it
+  podman-check.yml         reusable: run one command of the caller where rootless Podman is, for tests that start containers
   factory-verify.yml       reusable: the CI of a repo Matchmark's factory works in; runs the commands of its .factory/repo.yaml in the image it declares, on GitHub's runners
   coverage-comment.yml     reusable: one PR comment with the coverage report node-check uploaded
   container-image.yml      reusable: build an app's image; on main, push it to GHCR as sha-<7> and main
@@ -130,10 +130,9 @@ are on `main`, but only from the repos in `runner_group.repositories`, in
 `environments/prod/terraform.tfvars`: the caller of a workflow that runs
 there must have its repo listed.
 
-**A second group, `0xc0-podman`, has one runner**, on `vm-ci-02`: the one with
-rootless Podman (`infrastructure`, `ansible/roles/github_runner/README.md`,
-Podman). It admits one repo and one workflow, `podman-check`
-(`podman_runner_group`, in the same file; Application repos, below).
+**The runners with rootless Podman carry the label `podman`**
+(`infrastructure`, `ansible/roles/github_runner/README.md`, Podman), and
+`podman-check` asks for it (Application repos, below).
 
 **Secrets come from Vault, and no repo holds any** (operator decision,
 2026-10-01). The job logs in with its GitHub OIDC token (JWT auth, through
@@ -456,9 +455,9 @@ jobs:
   `ready_for_review`. `node-check`, `python-check` and `rust-check` stay as they
   are for the repos that call them.
 
-Tests that start containers run with `podman-check` (#256), on the one runner of
-the org that has rootless Podman. It installs every tool of the caller's
-`mise.toml` and runs one command.
+Tests that start containers run with `podman-check` (#256), on the org's runners
+that have rootless Podman, those with the label `podman`. It installs every tool
+of the caller's `mise.toml` and runs one command.
 
 ```yaml
 jobs:
@@ -475,14 +474,16 @@ jobs:
       timeout-minutes: 45
 ```
 
-- **One repo may call it**, the one in `podman_runner_group.repositories`. A
-  job of any other waits for a runner that it never gets.
-- **There is one runner**, so the calls of a matrix, and those of two PRs, wait
-  for each other. `timeout-minutes`, 30 by default, counts from when the job
-  starts, not while it waits.
-- **The images a job leaves stay for the next one**, of another branch too:
-  that is why no second repo is listed, and why it takes no secret and its
-  token only reads the code.
+- **Any repo in `runner_group.repositories` may call it**, a public one too: it
+  runs on the org's runners whatever the caller's visibility, but for a fork's
+  PR. A job of a repo that is not listed waits for a runner that it never gets.
+- **The calls of a matrix run at once**, as many as there are free runners with
+  that label; the others wait. `timeout-minutes`, 30 by default, counts from
+  when the job starts, not while it waits.
+- **Nothing of a job stays for the next one**, its images included: each job
+  downloads or builds the ones it needs.
+- **It takes no secret**, and its token only reads the code. What its containers
+  run comes from outside the repo too, and could read whatever the job holds.
 - A variable for the command goes in the command, `NAME=value mise run …`: a
   called workflow does not see its caller's `env`.
 
