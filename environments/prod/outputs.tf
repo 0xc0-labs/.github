@@ -7,3 +7,8 @@ output "runner_group" {
   description = "Name of the self-hosted runner group, for the runners on the CI VMs."
   value       = module.runner_group.name
 }
+
+output "podman_runner_group" {
+  description = "Name of the runner group for the runner that has rootless Podman."
+  value       = module.podman_runner_group.name
+}

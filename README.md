@@ -9,7 +9,7 @@ which GitHub shows on the organization page.
 ```
 profile/README.md          the org page: what the project is
 modules/repository/        every repo is created through this module
-modules/runner-group/      the runner group for the self-hosted runners on the CI VMs
+modules/runner-group/      the runner groups for the self-hosted runners on the CI VMs
 modules/team/              a GitHub team and its membership
 environments/prod/         root: calls the modules
 scripts/tofu               runs tofu on an environment, secrets read from Vault into env
@@ -31,6 +31,7 @@ mise.toml                  pinned tool versions
   python-check.yml         reusable: lint, type-check and, when asked, test a Python app with uv, through its mise tasks, with its mise.toml's python and uv
   rust-check.yml           reusable: lint and, when asked, test a Rust app built with Cargo, through its mise tasks, with its mise.toml's rust; caches the compiled dependencies
   pieces-check.yml         reusable: check the pieces of a repo that a change touches, a job each, in any language, through its own commands
+  podman-check.yml         reusable: run one command of the caller where rootless Podman is, on the runner of vm-ci-02 that has it
   factory-verify.yml       reusable: the CI of a repo Matchmark's factory works in; runs the commands of its .factory/repo.yaml in the image it declares, on GitHub's runners
   coverage-comment.yml     reusable: one PR comment with the coverage report node-check uploaded
   container-image.yml      reusable: build an app's image; on main, push it to GHCR as sha-<7> and main
@@ -128,6 +129,11 @@ the reusable workflows already, as they
 are on `main`, but only from the repos in `runner_group.repositories`, in
 `environments/prod/terraform.tfvars`: the caller of a workflow that runs
 there must have its repo listed.
+
+**A second group, `0xc0-podman`, has one runner**, on `vm-ci-02`: the one with
+rootless Podman (`infrastructure`, `ansible/roles/github_runner/README.md`,
+Podman). It admits one repo and one workflow, `podman-check`
+(`podman_runner_group`, in the same file; Application repos, below).
 
 **Secrets come from Vault, and no repo holds any** (operator decision,
 2026-10-01). The job logs in with its GitHub OIDC token (JWT auth, through
@@ -449,6 +455,36 @@ jobs:
   read` alone), report coverage, or skip a commit already tested on
   `ready_for_review`. `node-check`, `python-check` and `rust-check` stay as they
   are for the repos that call them.
+
+Tests that start containers run with `podman-check` (#256), on the one runner of
+the org that has rootless Podman. It installs every tool of the caller's
+`mise.toml` and runs one command.
+
+```yaml
+jobs:
+  containers:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [one, two]
+    permissions:
+      contents: read
+    uses: 0xc0-labs/.github/.github/workflows/podman-check.yml@main
+    with:
+      command: mise run test:containers:${{ matrix.part }}
+      timeout-minutes: 45
+```
+
+- **One repo may call it**, the one in `podman_runner_group.repositories`. A
+  job of any other waits for a runner that it never gets.
+- **There is one runner**, so the calls of a matrix, and those of two PRs, wait
+  for each other. `timeout-minutes`, 30 by default, counts from when the job
+  starts, not while it waits.
+- **The images a job leaves stay for the next one**, of another branch too:
+  that is why no second repo is listed, and why it takes no secret and its
+  token only reads the code.
+- A variable for the command goes in the command, `NAME=value mise run …`: a
+  called workflow does not see its caller's `env`.
 
 `CHECK_BASE` is in the environment of every step of `node-check`'s,
 `python-check`'s and `rust-check`'s `check` job: the commit the change starts from, the one
@@ -1159,7 +1195,8 @@ push to `main`, and every job of a workflow but `pr-issue`'s waits for its
 counts as passed under its usual check name: a required check never blocks.
 `advisory-check` is an exception: never a required check, it is gated by
 its caller's `paths` and has no `changes` job (Advisory check). `pieces-check`
-is the other: what counts for each piece is the caller's own list.
+is another: what counts for each piece is the caller's own list. `podman-check`
+is the last: it runs whenever its caller calls it.
 
 `changes` is the composite action `.github/actions/changes`, which every
 workflow calls as `0xc0-labs/.github/.github/actions/changes@main`. It reads
