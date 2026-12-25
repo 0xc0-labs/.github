@@ -1,8 +1,8 @@
-# Reusable: run one command of the caller on the runner that has rootless
-# Podman, for the one repo its group admits (README, Application repos).
+# Reusable: run one command of the caller on the org's runners that have
+# rootless Podman, for tests that start containers (README, Application repos).
 #
-# No secret may ever reach this workflow: the images a job leaves on that
-# runner stay for the next one, whatever branch it comes from.
+# No secret may ever reach this workflow: what its containers run comes from
+# outside the repo too, and could read it.
 name: podman-check
 
 on:
@@ -28,7 +28,7 @@ permissions:
 jobs:
   check:
     # A PR from a fork never runs on the org's runners.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('{"group":"0xc0-podman","labels":"podman"}') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('{"group":"0xc0","labels":"podman"}') }}
     # Keyed by the command: a caller runs several at once, and one must not
     # cancel another (README, Concurrency).
     concurrency:

@@ -34,12 +34,12 @@ into the workspace repo at exactly the path GitHub reads.
   as a diff, and that is a finding, not a curiosity.
 - The self-hosted runners live on the two CI VMs, `vm-ci-01` (10.10.1.10) and
   `vm-ci-02` (10.10.1.20), ephemeral, four on each, two of them with the
-  `build` label. `vm-ci-02` has one more, with rootless Podman and the label
-  `podman`, in a runner group of its own. Do not register others.
+  `build` label. Four is the most a VM holds: do not register others. Those
+  with rootless Podman carry the label `podman`.
 - A reusable workflow that needs the network, or that a private repo runs,
-  is listed in the runner group's `workflows`. `0xc0-podman`, the group of the
-  Podman runner, stays with one repo and `podman-check` alone, and no secret
-  may reach it (`README.md`, Application repos).
+  is listed in the runner group's `workflows`.
+- `podman-check` never takes a secret: the containers of its jobs could read it
+  (`README.md`, Application repos).
 
 ## Outside Terraform, deliberately
 
