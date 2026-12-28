@@ -32,6 +32,7 @@ mise.toml                  pinned tool versions
   rust-check.yml           reusable: lint and, when asked, test a Rust app built with Cargo, through its mise tasks, with its mise.toml's rust; caches the compiled dependencies
   pieces-check.yml         reusable: check the pieces of a repo that a change touches, a job each, in any language, through its own commands
   podman-check.yml         reusable: run one command of the caller where rootless Podman is, for tests that start containers
+  command-check.yml        reusable: run one command of the caller as a light job, with the permissions the caller gives it, and hand back what it prints
   factory-verify.yml       reusable: the CI of a repo Matchmark's factory works in; runs the commands of its .factory/repo.yaml in the image it declares, on GitHub's runners
   coverage-comment.yml     reusable: one PR comment with the coverage report node-check uploaded
   container-image.yml      reusable: build an app's image; on main, push it to GHCR as sha-<7> and main
@@ -116,8 +117,8 @@ the self-hosted runners** on the CI VMs, which alone reach it: those of
 there too**: every `changes` job of `node-check`, `container-image`,
 `release-candidate`, `release`, `package-release` and `semgrep`, the
 release job of `package-release` (it compiles a TypeScript package, so it
-needs no `build` runner), and the jobs of `pr-issue`, `coverage-comment`, `semgrep`'s scan and
-`advisory-check`. Each picks its
+needs no `build` runner), and the jobs of `pr-issue`, `coverage-comment`, `command-check`,
+`semgrep`'s scan and `advisory-check`. Each picks its
 runner from the caller's visibility, `github.event.repository.private`: the
 group `0xc0` for a private repo, `ubuntu-latest` for a public one, whose
 minutes are free. The runners have `curl` and `jq` but not `gh`, so the
@@ -486,6 +487,43 @@ jobs:
   run comes from outside the repo too, and could read whatever the job holds.
 - A variable for the command goes in the command, `NAME=value mise run …`: a
   called workflow does not see its caller's `env`.
+
+What a workflow does around its checks (whether they run at all, a gate over
+several of them, telling how they ended) runs with `command-check` (#260), so
+that a private repo has no job of its own on GitHub's runners. It runs one
+command and hands back what it printed.
+
+```yaml
+jobs:
+  decide:
+    permissions:
+      contents: read
+      checks: read
+    uses: 0xc0-labs/.github/.github/workflows/command-check.yml@main
+    with:
+      tools: gh
+      command: scripts/already-checked "$GITHUB_SHA"
+
+  ci:
+    needs: decide
+    if: needs.decide.outputs.printed == ''
+    permissions:
+      contents: read
+    uses: 0xc0-labs/.github/.github/workflows/pieces-check.yml@main
+```
+
+- **Its token has the permissions of the caller's job**, in `GH_TOKEN`. The
+  caller writes them, only the ones that the command needs: without
+  `permissions`, the job gets the default of the repo.
+- **`printed` is an output, and is in the log**: a command never prints a secret.
+  What it has to say to a person goes to its standard error, or to the job's
+  summary.
+- **Only the tools in `tools` are installed**, from the caller's `mise.toml`. A
+  gate needs none.
+- **Its check is `<job> / verify`**, so a gate keeps the name that a caller gave
+  to its own.
+- **It takes no secret**, and what it runs is the caller's own code. A command
+  that runs what comes from outside the repo goes to `podman-check`.
 
 `CHECK_BASE` is in the environment of every step of `node-check`'s,
 `python-check`'s and `rust-check`'s `check` job: the commit the change starts from, the one
@@ -1197,7 +1235,7 @@ counts as passed under its usual check name: a required check never blocks.
 `advisory-check` is an exception: never a required check, it is gated by
 its caller's `paths` and has no `changes` job (Advisory check). `pieces-check`
 is another: what counts for each piece is the caller's own list. `podman-check`
-is the last: it runs whenever its caller calls it.
+and `command-check` are the last: they run whenever their caller calls them.
 
 `changes` is the composite action `.github/actions/changes`, which every
 workflow calls as `0xc0-labs/.github/.github/actions/changes@main`. It reads
