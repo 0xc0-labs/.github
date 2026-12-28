@@ -1,0 +1,73 @@
+# Reusable: run one command of the caller as a light job, with the permissions
+# that the caller gives it, and hand back what it prints (README, Application
+# repos). For what a workflow does around its checks: whether they run, their
+# gate, what is told when they end.
+#
+# It takes no secret, and what it runs is the caller's own code: a command that
+# runs what comes from outside the repo goes to podman-check.
+name: command-check
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: >-
+          Command to run at the root of the repo, by Bash. `GH_TOKEN` is the
+          job's token.
+        type: string
+        required: true
+      tools:
+        description: >-
+          Tools of the caller's mise.toml that the command needs, with spaces
+          between them, such as `gh`. None of them, nor mise, is installed by
+          default.
+        type: string
+        default: ''
+      timeout-minutes:
+        description: >-
+          Minutes the job may run before it is stopped. The wait for the
+          runner does not count.
+        type: number
+        default: 5
+    outputs:
+      printed:
+        description: What the command wrote to its standard output.
+        value: ${{ jobs.verify.outputs.printed }}
+
+# No `permissions` here: the job has those of the caller's job, and no more.
+
+jobs:
+  verify:
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (github.event.repository.private && fromJSON('{"group":"0xc0","labels":"0xc0"}') || 'ubuntu-latest') }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      printed: ${{ steps.command.outputs.printed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # As in pieces-check: one name on every runner instance, so that the tools
+      # that one cached are found by the next (README, Concurrency, A cache's path).
+      - name: homes
+        if: inputs.tools != '' && runner.environment == 'self-hosted'
+        run: echo "MISE_DATA_DIR=/var/tmp/mise" >> "$GITHUB_ENV"
+
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        if: inputs.tools != ''
+        with:
+          install_args: ${{ inputs.tools }}
+
+      # What it prints is an output of several lines, so its end is a mark that
+      # the command cannot know.
+      - id: command
+        shell: bash
+        env:
+          COMMAND: ${{ inputs.command }}
+          GH_TOKEN: ${{ github.token }}
+          MISE_AUTO_INSTALL: "false" # or `mise x` installs all the other tools
+        run: |
+          printed=$(bash -euo pipefail -c "$COMMAND")
+          end=$(cat /proc/sys/kernel/random/uuid)
+          printf 'printed<<%s\n%s\n%s\n' "$end" "$printed" "$end" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$printed"
